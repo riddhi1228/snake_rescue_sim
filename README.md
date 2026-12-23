@@ -1,6 +1,6 @@
 # snake_rescue_sim
 
-A Gazebo simulation of the **MECA-SNAKE flipper snake**, built from your STL files and fitted with a search-and-rescue sensor suite. It runs in an earthquake-collapsed building with trapped victims.
+A ROS 2 and Gazebo-based search-and-rescue simulation featuring a custom-designed, modular snake robot. The robot is deployed in a simulated earthquake-damaged environment to explore confined spaces, navigate obstacles, and test victim-detection workflows
 
 * **Target:** ROS 2 Lyrical + Gazebo Sim 10.4 on Ubuntu 26.04..
 * **Robot:** a head and 12 modules with 12 yaw servos (DS6225MG model: 2.45 N·m, 6.5 rad/s) and 28 free-spinning wheels on 14 sticks, the same as the original robot.
