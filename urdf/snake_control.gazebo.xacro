@@ -1,0 +1,65 @@
+<?xml version="1.0"?>
+<!-- Gazebo systems attached to the model: servo position control, joint states,
+     ground-truth odometry and a 2S LiPo battery model. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Servo model: position loop that outputs a velocity command; DART's servo actuator
+       clamps it with the joint effort limit (2.45 N.m), so stalls against rubble are realistic. -->
+  <xacro:macro name="servo" params="idx">
+    <gazebo>
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>joint_${idx}</joint_name>
+        <topic>snake/joint_${idx}/cmd_pos</topic>
+        <use_velocity_commands>true</use_velocity_commands>
+        <p_gain>12</p_gain>
+        <i_gain>0</i_gain>
+        <d_gain>0</d_gain>
+        <cmd_max>6.5</cmd_max>
+        <cmd_min>-6.5</cmd_min>
+        <initial_position>0</initial_position>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+  <xacro:servo idx="1"/>  <xacro:servo idx="2"/>  <xacro:servo idx="3"/>
+  <xacro:servo idx="4"/>  <xacro:servo idx="5"/>  <xacro:servo idx="6"/>
+  <xacro:servo idx="7"/>  <xacro:servo idx="8"/>  <xacro:servo idx="9"/>
+  <xacro:servo idx="10"/> <xacro:servo idx="11"/> <xacro:servo idx="12"/>
+
+  <gazebo>
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+      <topic>snake/joint_states</topic>
+    </plugin>
+
+    <!-- ground-truth odometry of the head (base_link); also published as TF odom->base_link -->
+    <plugin filename="gz-sim-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>odom</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <odom_topic>snake/odom</odom_topic>
+      <tf_topic>snake/tf</tf_topic>
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>30</odom_publish_frequency>
+    </plugin>
+
+    <!-- 2S LiPo 7.4 V 2200 mAh; constant 15 W draw (12 servos average + electronics) -->
+    <plugin filename="gz-sim-linearbatteryplugin-system"
+            name="gz::sim::systems::LinearBatteryPlugin">
+      <battery_name>lipo_2s</battery_name>
+      <voltage>8.4</voltage>
+      <open_circuit_voltage_constant_coef>8.4</open_circuit_voltage_constant_coef>
+      <open_circuit_voltage_linear_coef>-1.4</open_circuit_voltage_linear_coef>
+      <initial_charge>2.2</initial_charge>
+      <capacity>2.2</capacity>
+      <resistance>0.07</resistance>
+      <smooth_current_tau>2.0</smooth_current_tau>
+      <power_load>15.0</power_load>
+      <fix_issue_225>true</fix_issue_225>
+    </plugin>
+  </gazebo>
+
+  <gazebo reference="base_link">
+    <battery name="lipo_2s"><voltage>8.4</voltage></battery>
+  </gazebo>
+</robot>

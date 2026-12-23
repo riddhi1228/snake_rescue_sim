@@ -1,0 +1,24 @@
+gait_controller:
+  ros__parameters:
+    mode: undulation          # undulation | concertina | scan | straight | hold
+    amplitude: 0.55           # rad, serpenoid amplitude
+    waves: 1.2                # body waves along the 12 joints
+    max_freq_hz: 0.8
+    joint_limit: 1.15         # keep inside the 1.2 rad mechanical stop
+    turn_sign: -1.0           # flip if 'left' on the keyboard turns the snake right
+    proximity_reflex: true    # slow / steer away using the ultrasonic sensors
+    explore_speed: 0.10       # m/s target when explore:=true and nobody is tele-operating
+    victim_pause_s: 8.0       # stop and sweep the head when a victim is confirmed
+    tip_over_rad: 0.7
+    cmd_timeout_s: 1.0
+
+victim_detector:
+  ros__parameters:
+    skin_min_k: 305.5
+    skin_max_k: 315.0
+    hot_surface_k: 320.0
+    min_blob_px: 6
+    confirm_hits: 3
+    merge_radius_m: 0.6
+    gas_alarm_ppm: 1000.0     # 2 % of CH4 lower explosive limit
+    report_path: "~/snake_victim_report.json"

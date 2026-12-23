@@ -1,0 +1,226 @@
+<?xml version="1.0"?>
+<!--
+  Flipper Snake (MECA-SNAKE design) - search & rescue variant for Gazebo Harmonic.
+
+  Geometry is taken from the supplied STL files (millimetres, scaled by 0.001).
+  Measured from the meshes:
+    * every module is joined to the next by a vertical (yaw) axis at mesh x = 10 mm
+      - main/battery piece: rear-joint extrusion at mesh y = 10, fork bearing at y = 95  -> 85 mm pitch
+      - head piece:         fork bearing at mesh y = 87
+    * one wheel stick (axle, along mesh x) per piece at mesh y = 58.3, z = -1.7
+      head piece has two sticks, at mesh y = -47.7 and 50.3   -> 14 sticks / 28 wheels
+    * meshes point head-first toward mesh -y; links use ROS convention (x forward),
+      so every mesh is yawed +90 deg.
+
+  Chain: base_link (head) + 12 modules, 12 servo joints (DS6225MG), as in the original robot.
+-->
+<robot name="flipper_snake" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:arg name="mesh_dir" default="file://$(find snake_rescue_sim)/meshes"/>
+  <xacro:property name="M" value="$(arg mesh_dir)"/>
+  <xacro:property name="S" value="0.001 0.001 0.001"/>
+  <xacro:property name="PI" value="3.14159265359"/>
+
+  <!-- ===== tunable parameters ===== -->
+  <xacro:property name="joint_limit" value="1.2"/>        <!-- rad, mechanical stop -->
+  <xacro:property name="servo_effort" value="2.45"/>      <!-- N.m  (DS6225MG ~25 kg.cm) -->
+  <xacro:property name="servo_speed" value="6.5"/>        <!-- rad/s (0.16 s / 60 deg) -->
+  <xacro:property name="module_pitch" value="0.085"/>
+  <xacro:property name="head_pitch" value="0.087"/>
+  <xacro:property name="m_module" value="0.11"/>          <!-- printed piece + servo + bearing -->
+  <xacro:property name="m_battery" value="0.14"/>         <!-- + share of 2S LiPo -->
+  <xacro:property name="m_head" value="0.32"/>            <!-- head piece + shell + electronics + sensors -->
+  <xacro:property name="m_wheel" value="0.004"/>
+  <xacro:property name="wheel_r" value="0.0039"/>
+  <xacro:property name="wheel_w" value="0.007"/>
+  <xacro:property name="wheel_y" value="0.022"/>          <!-- wheel centre offset from axle centre -->
+  <!-- Snake_Head.stl: its pocket puts its belly ~26 mm below the wheels, so it is lifted to
+       clear the ground. Lower this value if you re-print the shell with a flatter belly. -->
+  <xacro:property name="head_shell_z" value="0.1299"/>
+  <xacro:property name="body_mu" value="0.35"/>
+  <xacro:property name="wheel_mu" value="1.0"/>
+
+  <!-- ===== helpers ===== -->
+  <xacro:macro name="box_inertial" params="m x y z cx cy cz">
+    <inertial>
+      <origin xyz="${cx} ${cy} ${cz}"/>
+      <mass value="${m}"/>
+      <inertia ixx="${m*(y*y+z*z)/12}" iyy="${m*(x*x+z*z)/12}" izz="${m*(x*x+y*y)/12}"
+               ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </xacro:macro>
+
+  <material name="pla_orange"><color rgba="1.0 0.45 0.05 1"/></material>
+  <material name="pla_yellow"><color rgba="0.95 0.8 0.1 1"/></material>
+  <material name="pla_green"><color rgba="0.15 0.55 0.2 1"/></material>
+  <material name="rubber"><color rgba="0.08 0.08 0.08 1"/></material>
+  <material name="steel"><color rgba="0.7 0.7 0.72 1"/></material>
+  <material name="sensor_black"><color rgba="0.05 0.05 0.07 1"/></material>
+
+  <!-- axle stick visual; ax = axle x position in link frame -->
+  <xacro:macro name="axle_visual" params="ax">
+    <visual>
+      <origin xyz="${ax-0.014155} ${0.0005-0.0185} ${-0.0017+0.005395}" rpy="${-PI/2} 0 0"/>
+      <geometry><mesh filename="${M}/wheel_axis.stl" scale="${S}"/></geometry>
+      <material name="steel"/>
+    </visual>
+  </xacro:macro>
+
+  <!-- passive wheel pair on an axle -->
+  <xacro:macro name="wheel" params="parent name ax side">
+    <link name="${name}">
+      <visual>
+        <origin xyz="0 -0.003 0" rpy="${-PI/2} 0 0"/>
+        <geometry><mesh filename="${M}/wheel.stl" scale="${S}"/></geometry>
+        <material name="rubber"/>
+      </visual>
+      <collision>
+        <origin rpy="${PI/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_r}" length="${wheel_w}"/></geometry>
+      </collision>
+      <!-- inertia slightly above the physical value for solver stability -->
+      <inertial><mass value="${m_wheel}"/>
+        <inertia ixx="2e-7" iyy="3e-7" izz="2e-7" ixy="0" ixz="0" iyz="0"/></inertial>
+    </link>
+    <joint name="${name}_joint" type="continuous">
+      <parent link="${parent}"/><child link="${name}"/>
+      <origin xyz="${ax} ${0.0005 + side*wheel_y} -0.0017"/>
+      <axis xyz="0 1 0"/>
+      <dynamics damping="1e-5" friction="0"/>
+    </joint>
+    <gazebo reference="${name}">
+      <mu1>${wheel_mu}</mu1><mu2>${wheel_mu}</mu2>
+      <kp>1e6</kp><kd>10</kd><minDepth>0.0002</minDepth>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="wheel_pair" params="parent prefix ax">
+    <xacro:wheel parent="${parent}" name="${prefix}_wheel_l" ax="${ax}" side="1"/>
+    <xacro:wheel parent="${parent}" name="${prefix}_wheel_r" ax="${ax}" side="-1"/>
+  </xacro:macro>
+
+  <!-- fixed frame helper (sensor frames for TF; merged into parent in Gazebo) -->
+  <xacro:macro name="frame" params="parent name xyz rpy">
+    <link name="${name}"/>
+    <joint name="${name}_joint" type="fixed">
+      <parent link="${parent}"/><child link="${name}"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- ===== HEAD (base_link) ===== -->
+  <link name="base_link">
+    <visual name="head_piece">
+      <origin xyz="0 -0.010 0" rpy="0 0 ${PI/2}"/>
+      <geometry><mesh filename="${M}/head_piece.stl" scale="${S}"/></geometry>
+      <material name="pla_orange"/>
+    </visual>
+    <visual name="head_fixation">
+      <origin xyz="0 -0.010 0" rpy="0 0 ${PI/2}"/>
+      <geometry><mesh filename="${M}/head_fixation.stl" scale="${S}"/></geometry>
+      <material name="pla_orange"/>
+    </visual>
+    <visual name="snake_head_shell">
+      <origin xyz="0.0002 -0.0001 ${head_shell_z}" rpy="0 0 ${PI/2}"/>
+      <geometry><mesh filename="${M}/snake_head.stl" scale="${S}"/></geometry>
+      <material name="pla_green"/>
+    </visual>
+    <!-- nose sensor pod (camera / depth / thermal / ultrasonic) -->
+    <visual name="sensor_pod">
+      <origin xyz="0.094 0 0.052"/>
+      <geometry><box size="0.012 0.040 0.036"/></geometry>
+      <material name="sensor_black"/>
+    </visual>
+    <!-- lidar puck on top of the shell -->
+    <visual name="lidar_puck">
+      <origin xyz="-0.030 0 0.1205"/>
+      <geometry><cylinder radius="0.018" length="0.017"/></geometry>
+      <material name="sensor_black"/>
+    </visual>
+    <xacro:axle_visual ax="0.0477"/>
+    <xacro:axle_visual ax="-0.0503"/>
+    <!-- collisions: head piece + simplified shell -->
+    <collision name="head_piece_col">
+      <origin xyz="0.0 0.0005 0.0255"/>
+      <geometry><box size="0.115 0.037 0.059"/></geometry>
+    </collision>
+    <collision name="shell_col">
+      <origin xyz="0.010 -0.0035 0.054"/>
+      <geometry><box size="0.150 0.066 0.110"/></geometry>
+    </collision>
+    <collision name="pod_col">
+      <origin xyz="0.094 0 0.052"/>
+      <geometry><box size="0.012 0.040 0.036"/></geometry>
+    </collision>
+    <xacro:box_inertial m="${m_head}" x="0.15" y="0.066" z="0.10" cx="0.01" cy="0" cz="0.040"/>
+  </link>
+  <gazebo reference="base_link"><mu1>${body_mu}</mu1><mu2>${body_mu}</mu2></gazebo>
+  <xacro:wheel_pair parent="base_link" prefix="head_front" ax="0.0477"/>
+  <xacro:wheel_pair parent="base_link" prefix="head_rear" ax="-0.0503"/>
+
+  <!-- ===== BODY MODULE ===== -->
+  <xacro:macro name="module" params="idx parent mesh mass top color joint_x">
+    <link name="module_${idx}">
+      <visual>
+        <origin xyz="0.010 -0.010 0" rpy="0 0 ${PI/2}"/>
+        <geometry><mesh filename="${M}/${mesh}.stl" scale="${S}"/></geometry>
+        <material name="${color}"/>
+      </visual>
+      <xacro:axle_visual ax="-0.0483"/>
+      <collision>
+        <origin xyz="-0.021 0.0005 ${(top-0.004)/2}"/>
+        <geometry><box size="0.078 0.037 ${top+0.004}"/></geometry>
+      </collision>
+      <xacro:box_inertial m="${mass}" x="0.078" y="0.037" z="${top+0.004}" cx="-0.021" cy="0" cz="${(top-0.004)/2}"/>
+    </link>
+    <joint name="joint_${idx}" type="revolute">
+      <parent link="${parent}"/><child link="module_${idx}"/>
+      <origin xyz="${joint_x} 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${-joint_limit}" upper="${joint_limit}" effort="${servo_effort}" velocity="${servo_speed}"/>
+      <dynamics damping="0.02" friction="0.01"/>
+    </joint>
+    <gazebo reference="module_${idx}"><mu1>${body_mu}</mu1><mu2>${body_mu}</mu2></gazebo>
+    <xacro:wheel_pair parent="module_${idx}" prefix="m${idx}" ax="-0.0483"/>
+  </xacro:macro>
+
+  <!-- 4 main, 3 battery-holder, 5 main (last one is the tail) -->
+  <xacro:module idx="1"  parent="base_link" mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_yellow" joint_x="${-head_pitch}"/>
+  <xacro:module idx="2"  parent="module_1"  mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_orange" joint_x="${-module_pitch}"/>
+  <xacro:module idx="3"  parent="module_2"  mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_yellow" joint_x="${-module_pitch}"/>
+  <xacro:module idx="4"  parent="module_3"  mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_orange" joint_x="${-module_pitch}"/>
+  <xacro:module idx="5"  parent="module_4"  mesh="piece_battery" mass="${m_battery}" top="0.068" color="pla_yellow" joint_x="${-module_pitch}"/>
+  <xacro:module idx="6"  parent="module_5"  mesh="piece_battery" mass="${m_battery}" top="0.068" color="pla_orange" joint_x="${-module_pitch}"/>
+  <xacro:module idx="7"  parent="module_6"  mesh="piece_battery" mass="${m_battery}" top="0.068" color="pla_yellow" joint_x="${-module_pitch}"/>
+  <xacro:module idx="8"  parent="module_7"  mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_orange" joint_x="${-module_pitch}"/>
+  <xacro:module idx="9"  parent="module_8"  mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_yellow" joint_x="${-module_pitch}"/>
+  <xacro:module idx="10" parent="module_9"  mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_orange" joint_x="${-module_pitch}"/>
+  <xacro:module idx="11" parent="module_10" mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_yellow" joint_x="${-module_pitch}"/>
+  <xacro:module idx="12" parent="module_11" mesh="main_piece"    mass="${m_module}"  top="0.053" color="pla_orange" joint_x="${-module_pitch}"/>
+
+  <!-- ===== sensor frames (TF) ===== -->
+  <xacro:frame parent="base_link" name="camera_link"        xyz="0.1005 0.010 0.058"  rpy="0 0 0"/>
+  <xacro:frame parent="camera_link" name="camera_optical_frame" xyz="0 0 0" rpy="${-PI/2} 0 ${-PI/2}"/>
+  <xacro:frame parent="base_link" name="depth_camera_link"  xyz="0.1005 -0.010 0.058" rpy="0 0 0"/>
+  <xacro:frame parent="depth_camera_link" name="depth_camera_optical_frame" xyz="0 0 0" rpy="${-PI/2} 0 ${-PI/2}"/>
+  <xacro:frame parent="base_link" name="thermal_camera_link" xyz="0.1005 0 0.043"  rpy="0 0 0"/>
+  <xacro:frame parent="thermal_camera_link" name="thermal_camera_optical_frame" xyz="0 0 0" rpy="${-PI/2} 0 ${-PI/2}"/>
+  <xacro:frame parent="base_link" name="lidar_link"         xyz="-0.030 0 0.131"   rpy="0 0 0"/>
+  <xacro:frame parent="base_link" name="us_front_link"      xyz="0.1005 0 0.066"   rpy="0 0 0"/>
+  <xacro:frame parent="base_link" name="us_left_link"       xyz="-0.020 0.040 0.050" rpy="0 0 ${PI/2}"/>
+  <xacro:frame parent="base_link" name="us_right_link"      xyz="-0.020 -0.047 0.050" rpy="0 0 ${-PI/2}"/>
+  <xacro:frame parent="base_link" name="imu_head_link"      xyz="0 0 0.030"        rpy="0 0 0"/>
+  <xacro:frame parent="module_6"  name="imu_mid_link"       xyz="-0.021 0 0.030"   rpy="0 0 0"/>
+  <xacro:frame parent="module_12" name="tof_tail_link"      xyz="-0.112 0 0.025"   rpy="0 0 ${PI}"/>
+  <xacro:macro name="tof_frames" params="idx">
+    <xacro:frame parent="module_${idx}" name="tof_m${idx}_left_link"  xyz="-0.016 0.0205 0.035"  rpy="0 0 ${PI/2}"/>
+    <xacro:frame parent="module_${idx}" name="tof_m${idx}_right_link" xyz="-0.016 -0.0195 0.035" rpy="0 0 ${-PI/2}"/>
+  </xacro:macro>
+  <xacro:tof_frames idx="3"/>
+  <xacro:tof_frames idx="6"/>
+  <xacro:tof_frames idx="9"/>
+  <xacro:tof_frames idx="12"/>
+
+  <xacro:include filename="$(find snake_rescue_sim)/urdf/snake_sensors.gazebo.xacro"/>
+  <xacro:include filename="$(find snake_rescue_sim)/urdf/snake_control.gazebo.xacro"/>
+</robot>

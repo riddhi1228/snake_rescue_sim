@@ -1,0 +1,170 @@
+<?xml version="1.0"?>
+<!--
+  Search-and-rescue sensor suite (Gazebo Harmonic / gz-sensors 8).
+
+  HEAD (base_link)
+    camera          RGB 640x480, 69 deg     - visual inspection / tele-operation
+    depth_camera    320x240 ToF depth       - 3D shape of voids, point cloud
+    thermal_camera  160x120 LWIR (Lepton-like), L16 = Kelvin / 0.01 - body-heat detection
+    lidar           360 deg 2D LiDAR        - mapping (SLAM) of the collapsed structure
+    us_front/left/right  ultrasonic (HC-SR04-like cone, 0.02-4 m) - obstacle proximity
+    imu_head        orientation / tip-over / impact detection
+  BODY
+    tof_mX_left/right  short-range IR ToF (VL53L0X-like, 0.01-1.2 m) on modules 3,6,9,12
+    tof_tail           rear ToF for reversing out of a void
+    imu_mid            IMU in module 6 (body posture)
+  Not native to Gazebo, simulated by the env_sensor_sim node: CO2 (breath), gas (CH4/CO), microphone level.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ===== HEAD CAMERAS ===== -->
+  <gazebo reference="base_link">
+    <sensor name="rgb_camera" type="camera">
+      <pose>0.1005 0.010 0.058 0 0 0</pose>
+      <always_on>1</always_on><update_rate>15</update_rate><visualize>true</visualize>
+      <topic>snake/camera/image</topic>
+      <gz_frame_id>camera_optical_frame</gz_frame_id>
+      <camera>
+        <camera_info_topic>snake/camera/camera_info</camera_info_topic>
+        <horizontal_fov>1.2</horizontal_fov>
+        <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+        <clip><near>0.015</near><far>30</far></clip>
+        <noise><type>gaussian</type><mean>0</mean><stddev>0.007</stddev></noise>
+      </camera>
+    </sensor>
+
+    <sensor name="depth_camera" type="depth_camera">
+      <pose>0.1005 -0.010 0.058 0 0 0</pose>
+      <always_on>1</always_on><update_rate>10</update_rate><visualize>false</visualize>
+      <topic>snake/depth/image</topic>
+      <gz_frame_id>depth_camera_optical_frame</gz_frame_id>
+      <camera>
+        <camera_info_topic>snake/depth/camera_info</camera_info_topic>
+        <horizontal_fov>1.2</horizontal_fov>
+        <image><width>320</width><height>240</height><format>R_FLOAT32</format></image>
+        <clip><near>0.05</near><far>4.0</far></clip>
+        <noise><type>gaussian</type><mean>0</mean><stddev>0.005</stddev></noise>
+      </camera>
+    </sensor>
+
+    <sensor name="thermal_camera" type="thermal">
+      <pose>0.1005 0 0.043 0 0 0</pose>
+      <always_on>1</always_on><update_rate>9</update_rate><visualize>true</visualize>
+      <topic>snake/thermal/image</topic>
+      <gz_frame_id>thermal_camera_optical_frame</gz_frame_id>
+      <camera>
+        <camera_info_topic>snake/thermal/camera_info</camera_info_topic>
+        <horizontal_fov>0.995</horizontal_fov>
+        <image><width>160</width><height>120</height><format>L16</format></image>
+        <clip><near>0.02</near><far>15</far></clip>
+      </camera>
+      <plugin filename="gz-sim-thermal-sensor-system" name="gz::sim::systems::ThermalSensor">
+        <min_temp>253.15</min_temp>
+        <max_temp>673.15</max_temp>
+        <resolution>0.01</resolution>
+      </plugin>
+    </sensor>
+
+    <!-- ===== 2D LIDAR ===== -->
+    <sensor name="lidar" type="gpu_lidar">
+      <pose>-0.030 0 0.131 0 0 0</pose>
+      <always_on>1</always_on><update_rate>10</update_rate><visualize>true</visualize>
+      <topic>snake/scan</topic>
+      <gz_frame_id>lidar_link</gz_frame_id>
+      <lidar>
+        <scan>
+          <horizontal><samples>450</samples><resolution>1</resolution>
+            <min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle></horizontal>
+          <vertical><samples>1</samples><resolution>1</resolution>
+            <min_angle>0</min_angle><max_angle>0</max_angle></vertical>
+        </scan>
+        <range><min>0.05</min><max>12.0</max><resolution>0.01</resolution></range>
+        <noise><type>gaussian</type><mean>0</mean><stddev>0.01</stddev></noise>
+      </lidar>
+    </sensor>
+
+    <!-- ===== IMU ===== -->
+    <sensor name="imu_head" type="imu">
+      <pose>0 0 0.030 0 0 0</pose>
+      <always_on>1</always_on><update_rate>100</update_rate>
+      <topic>snake/imu/head</topic>
+      <gz_frame_id>imu_head_link</gz_frame_id>
+      <imu>
+        <angular_velocity>
+          <x><noise type="gaussian"><mean>0</mean><stddev>0.002</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0</mean><stddev>0.002</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0</mean><stddev>0.002</stddev></noise></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><noise type="gaussian"><mean>0</mean><stddev>0.02</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0</mean><stddev>0.02</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0</mean><stddev>0.02</stddev></noise></z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
+
+  <!-- ===== ULTRASONIC (cone approximated by a small ray fan, floor excluded) ===== -->
+  <xacro:macro name="ultrasonic" params="name link pose">
+    <gazebo reference="${link}">
+      <sensor name="${name}" type="gpu_lidar">
+        <pose>${pose}</pose>
+        <always_on>1</always_on><update_rate>15</update_rate><visualize>false</visualize>
+        <topic>snake/us/${name}_raw</topic>
+        <gz_frame_id>${name}_link</gz_frame_id>
+        <lidar>
+          <scan>
+            <horizontal><samples>7</samples><resolution>1</resolution>
+              <min_angle>-0.26</min_angle><max_angle>0.26</max_angle></horizontal>
+            <vertical><samples>3</samples><resolution>1</resolution>
+              <min_angle>0.0</min_angle><max_angle>0.15</max_angle></vertical>
+          </scan>
+          <range><min>0.02</min><max>4.0</max><resolution>0.003</resolution></range>
+          <noise><type>gaussian</type><mean>0</mean><stddev>0.004</stddev></noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+  <xacro:ultrasonic name="us_front" link="base_link" pose="0.1005 0 0.066 0 0 0"/>
+  <xacro:ultrasonic name="us_left"  link="base_link" pose="-0.020 0.040 0.050 0 0 1.5708"/>
+  <xacro:ultrasonic name="us_right" link="base_link" pose="-0.020 -0.047 0.050 0 0 -1.5708"/>
+
+  <!-- ===== SHORT-RANGE ToF (single ray) ===== -->
+  <xacro:macro name="tof" params="name link pose">
+    <gazebo reference="${link}">
+      <sensor name="${name}" type="gpu_lidar">
+        <pose>${pose}</pose>
+        <always_on>1</always_on><update_rate>20</update_rate><visualize>false</visualize>
+        <topic>snake/tof/${name}_raw</topic>
+        <gz_frame_id>${name}_link</gz_frame_id>
+        <lidar>
+          <scan>
+            <horizontal><samples>1</samples><resolution>1</resolution>
+              <min_angle>0</min_angle><max_angle>0</max_angle></horizontal>
+          </scan>
+          <range><min>0.01</min><max>1.2</max><resolution>0.001</resolution></range>
+          <noise><type>gaussian</type><mean>0</mean><stddev>0.003</stddev></noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+  <xacro:macro name="tof_pair" params="idx">
+    <xacro:tof name="tof_m${idx}_left"  link="module_${idx}" pose="-0.016 0.0205 0.035 0 0 1.5708"/>
+    <xacro:tof name="tof_m${idx}_right" link="module_${idx}" pose="-0.016 -0.0195 0.035 0 0 -1.5708"/>
+  </xacro:macro>
+  <xacro:tof_pair idx="3"/>
+  <xacro:tof_pair idx="6"/>
+  <xacro:tof_pair idx="9"/>
+  <xacro:tof_pair idx="12"/>
+  <xacro:tof name="tof_tail" link="module_12" pose="-0.112 0 0.025 0 0 3.14159"/>
+
+  <!-- ===== body IMU ===== -->
+  <gazebo reference="module_6">
+    <sensor name="imu_mid" type="imu">
+      <pose>-0.021 0 0.030 0 0 0</pose>
+      <always_on>1</always_on><update_rate>100</update_rate>
+      <topic>snake/imu/mid</topic>
+      <gz_frame_id>imu_mid_link</gz_frame_id>
+    </sensor>
+  </gazebo>
+</robot>
